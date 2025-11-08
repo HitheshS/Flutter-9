@@ -5,36 +5,40 @@ import 'package:firebase_core/firebase_core.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
-  runApp(const ProductSearchApp());
+  runApp(const ProductUpdateApp());
 }
 
-class ProductSearchApp extends StatelessWidget {
-  const ProductSearchApp({super.key});
+class ProductUpdateApp extends StatelessWidget {
+  const ProductUpdateApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Product Search using Firestore',
+      title: 'Product Update using Firestore',
       theme: ThemeData(primarySwatch: Colors.blue),
-      home: const ProductSearchScreen(),
+      home: const ProductUpdateScreen(),
       debugShowCheckedModeBanner: false,
     );
   }
 }
 
-class ProductSearchScreen extends StatefulWidget {
-  const ProductSearchScreen({super.key});
+class ProductUpdateScreen extends StatefulWidget {
+  const ProductUpdateScreen({super.key});
 
   @override
-  State<ProductSearchScreen> createState() => _ProductSearchScreenState();
+  State<ProductUpdateScreen> createState() => _ProductUpdateScreenState();
 }
 
-class _ProductSearchScreenState extends State<ProductSearchScreen> {
+class _ProductUpdateScreenState extends State<ProductUpdateScreen> {
   final TextEditingController searchController = TextEditingController();
-  Map<String, dynamic>? productData;
-  bool isLoading = false;
-  bool productNotFound = false;
+  final TextEditingController quantityController = TextEditingController();
+  final TextEditingController priceController = TextEditingController();
 
+  DocumentSnapshot? currentProduct;
+  bool productNotFound = false;
+  bool isLoading = false;
+
+  // 🔍 Search for product by name
   Future<void> searchProduct() async {
     final query = searchController.text.trim();
 
@@ -43,11 +47,10 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     setState(() {
       isLoading = true;
       productNotFound = false;
-      productData = null;
+      currentProduct = null;
     });
 
     try {
-      // Search for product where name matches user input (case-sensitive)
       final snapshot = await FirebaseFirestore.instance
           .collection('products')
           .where('name', isEqualTo: query)
@@ -55,7 +58,10 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
 
       if (snapshot.docs.isNotEmpty) {
         setState(() {
-          productData = snapshot.docs.first.data();
+          currentProduct = snapshot.docs.first;
+          final data = currentProduct!.data() as Map<String, dynamic>;
+          quantityController.text = data['quantity'].toString();
+          priceController.text = data['price'].toString();
         });
       } else {
         setState(() {
@@ -73,14 +79,48 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
     });
   }
 
+  // ✏️ Update Firestore document
+  Future<void> updateProduct() async {
+    if (currentProduct == null) return;
+
+    final newQuantity = int.tryParse(quantityController.text.trim()) ?? 0;
+    final newPrice = double.tryParse(priceController.text.trim()) ?? 0.0;
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('products')
+          .doc(currentProduct!.id)
+          .update({
+        'quantity': newQuantity,
+        'price': newPrice,
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Product updated successfully!')),
+      );
+
+      // Refresh displayed data
+      setState(() {
+        (currentProduct!.data() as Map<String, dynamic>)['quantity'] =
+            newQuantity;
+        (currentProduct!.data() as Map<String, dynamic>)['price'] = newPrice;
+      });
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error updating product: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Product Search using Firestore')),
+      appBar: AppBar(title: const Text('Product Update using Firestore')),
       body: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           children: [
+            // Product Name Search
             TextField(
               controller: searchController,
               decoration: const InputDecoration(
@@ -89,24 +129,35 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            ElevatedButton(
-              onPressed: searchProduct,
-              child: const Text('Search'),
-            ),
-            const SizedBox(height: 24),
 
-            // Show loading indicator
+            // Buttons
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                ElevatedButton(
+                  onPressed: searchProduct,
+                  child: const Text('Search'),
+                ),
+                ElevatedButton(
+                  onPressed: updateProduct,
+                  child: const Text('Update'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            // Loading indicator
             if (isLoading) const CircularProgressIndicator(),
 
-            // Show "Product not found" message
+            // Product not found message
             if (productNotFound && !isLoading)
               const Text(
                 "Product not found",
                 style: TextStyle(color: Colors.red, fontSize: 16),
               ),
 
-            // Display product details
-            if (productData != null)
+            // Product details
+            if (currentProduct != null)
               Card(
                 elevation: 4,
                 margin: const EdgeInsets.all(8),
@@ -116,21 +167,32 @@ class _ProductSearchScreenState extends State<ProductSearchScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        "Name: ${productData!['name']}",
+                        "Name: ${(currentProduct!.data() as Map<String, dynamic>)['name']}",
                         style: const TextStyle(
                             fontSize: 18, fontWeight: FontWeight.bold),
                       ),
                       const SizedBox(height: 8),
-                      Text("Quantity: ${productData!['quantity']}"),
-                      Text("Price: ₹${productData!['price']}"),
+                      TextField(
+                        controller: quantityController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Quantity',
+                        ),
+                      ),
+                      TextField(
+                        controller: priceController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Price (₹)',
+                        ),
+                      ),
                       const SizedBox(height: 8),
-                      if ((productData!['quantity'] ?? 0) < 5)
+                      if (int.tryParse(quantityController.text) != null &&
+                          int.parse(quantityController.text) < 5)
                         const Text(
                           "Low Stock!",
                           style: TextStyle(
-                            color: Colors.red,
-                            fontWeight: FontWeight.bold,
-                          ),
+                              color: Colors.red, fontWeight: FontWeight.bold),
                         ),
                     ],
                   ),
